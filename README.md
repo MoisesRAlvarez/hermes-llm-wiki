@@ -41,6 +41,13 @@ Este repositorio no es estático. Se alimenta de los aprendizajes detectados por
    ```bash
    python scripts/export.py --format markdown --output wiki_export.md
    ```
+## 📥 Instalación
+
+Para clonar esta base de conocimiento y sus scripts de gestión:
+
+```bash
+git clone [https://github.com/MoisesRAlvarez/hermes-llm-wiki.git](https://github.com/MoisesRAlvarez/hermes-llm-wiki.git)
+cd hermes-llm-wiki
 
 ## 📈 Valor profesional
 Este proyecto demuestra disciplina en documentación técnica, dominio de productividad avanzada y capacidad para construir flujos de trabajo automatizados que mantienen el conocimiento actualizado.
