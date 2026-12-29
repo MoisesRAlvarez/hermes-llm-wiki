@@ -29,4 +29,4 @@ def parse_sources(value: str) -> list[str]:
         paths = None
     if not isinstance(paths, list):
         paths = value.strip("[]").split(",")
-    return [path.strip(" '\"") for path in paths if isinstance(path, str) and path.strip()]
+    return [path.strip(" \\'\"") for path in paths if isinstance(path, str) and path.strip()]

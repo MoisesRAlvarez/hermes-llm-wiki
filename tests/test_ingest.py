@@ -22,3 +22,11 @@ def test_save_raw_and_parse_frontmatter(tmp_path, monkeypatch):
 def test_legacy_sources():
     assert parse_sources("""["'raw/a.md'", 'raw/b.md']""") == ["raw/a.md", "raw/b.md"]
     assert parse_sources("[raw/a.md, raw/b.md]") == ["raw/a.md", "raw/b.md"]
+
+
+def test_four_legacy_ingestions():
+    paths = ["raw/a.md", "raw/b.md", "raw/c.md", "raw/d.md"]
+    stored = [paths[0]]
+    for path in paths[1:]:
+        stored = [item.strip() for item in str(stored).strip("[]").split(",")] + [path]
+    assert parse_sources(str(stored)) == paths
