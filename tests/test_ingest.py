@@ -1,29 +1,32 @@
-import os
-import sys
-from pathlib import Path
+import hashlib
 
-HERE = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(HERE / "scripts"))
-
-import ingest
+from scripts import ingest
+from scripts.wiki_metadata import parse_frontmatter, parse_sources
 
 
 def test_sha256_of_text():
-    assert ingest._sha256_of_text("hola") == "afebd4b6c14b129e0de8d3df5f23df0a4da5dd3bd0ef3a5f757d4e1fbd645a40"
+    assert ingest._sha256_of_text("hola") == "b221d9dbb083a7f33428d7c2a3c3198ae925614d70210e28716ccaa7cd4ddb79"
 
 
 def test_save_raw_and_parse_frontmatter(tmp_path, monkeypatch):
-    wiki_dir = tmp_path / "wiki"
-    monkeypatch.setenv("WIKI_PATH", str(wiki_dir))
-    monkeypatch.setattr(ingest, "WIKI_PATH", wiki_dir)
-    for p in ingest.RAW_DIRS.values():
-        p.mkdir(parents=True, exist_ok=True)
-
-    content = "Este es un texto de prueba."
+    monkeypatch.setitem(ingest.RAW_DIRS, "articles", tmp_path)
+    content = "\nEste es un texto de prueba.\n---\n"
     saved = ingest._save_raw("articles", "test-source", content)
-    assert saved.exists()
-    text = saved.read_text(encoding="utf-8")
-    fm, body = ingest._parse_frontmatter(text)
-    assert fm["source_type"] == "articles"
-    assert "sha256" in fm
-    assert "Este es un texto de prueba." in body
+    fields, body = parse_frontmatter(saved.read_text(encoding="utf-8"))
+    assert saved.parent == tmp_path
+    assert fields["source_type"] == "articles"
+    assert fields["sha256"] == hashlib.sha256(content.encode()).hexdigest()
+    assert body == content
+
+
+def test_legacy_sources():
+    assert parse_sources("""["'raw/a.md'", 'raw/b.md']""") == ["raw/a.md", "raw/b.md"]
+    assert parse_sources("[raw/a.md, raw/b.md]") == ["raw/a.md", "raw/b.md"]
+
+
+def test_four_legacy_ingestions():
+    paths = ["raw/a.md", "raw/b.md", "raw/c.md", "raw/d.md"]
+    stored = [paths[0]]
+    for path in paths[1:]:
+        stored = [item.strip() for item in str(stored).strip("[]").split(",")] + [path]
+    assert parse_sources(str(stored)) == paths

@@ -15,6 +15,12 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+from uuid import uuid4
+
+if __package__:
+    from .wiki_metadata import parse_frontmatter, parse_sources
+else:
+    from wiki_metadata import parse_frontmatter, parse_sources
 
 WIKI_PATH = Path(os.getenv("WIKI_PATH", Path.home() / "wiki")).expanduser().resolve()
 RAW_DIRS = {
@@ -31,12 +37,6 @@ INDEX_FILE = WIKI_PATH / "index.md"
 LOG_FILE = WIKI_PATH / "log.md"
 SCHEMA_FILE = WIKI_PATH / "SCHEMA.md"
 
-for d in RAW_DIRS.values():
-    d.mkdir(parents=True, exist_ok=True)
-for d in [ENTITIES_DIR, CONCEPTS_DIR, COMPARISONS_DIR, QUERIES_DIR]:
-    d.mkdir(parents=True, exist_ok=True)
-WIKI_PATH.mkdir(parents=True, exist_ok=True)
-
 
 def _make_safe_filename(text: str) -> str:
     slug = re.sub(r"[^0-9a-zA-Z-_.]+", "-", text.strip())
@@ -46,22 +46,6 @@ def _make_safe_filename(text: str) -> str:
 
 def _sha256_of_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _parse_frontmatter(content: str):
-    if not content.startswith("---"):
-        return None, content
-    parts = content.split("---", 2)
-    if len(parts) < 3:
-        return None, content
-    fm_raw = parts[1].strip()
-    body = parts[2].lstrip("\n")
-    fm = {}
-    for line in fm_raw.splitlines():
-        if ":" in line:
-            key, value = line.split(":", 1)
-            fm[key.strip()] = value.strip()
-    return fm, body
 
 
 def _fetch_url_text(url: str) -> str:
@@ -79,10 +63,12 @@ def _fetch_url_text(url: str) -> str:
 
 def _save_raw(source_type: str, identifier: str, content: str) -> Path:
     today = datetime.date.today().isoformat()
+    content = content.replace("\r\n", "\n")
     safe = _make_safe_filename(identifier)
     timestamp = datetime.datetime.now().strftime("%H%M%S")
-    filename = f"{today}_{safe}_{timestamp}.md"
+    filename = f"{today}_{safe}_{timestamp}_{uuid4().hex[:12]}.md"
     out_path = RAW_DIRS.get(source_type, RAW_DIRS["articles"]) / filename
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     front = (
         "---\n"
         f"source_type: {source_type}\n"
@@ -91,7 +77,8 @@ def _save_raw(source_type: str, identifier: str, content: str) -> Path:
         f"sha256: {_sha256_of_text(content)}\n"
         "---\n\n"
     )
-    out_path.write_text(front + content, encoding="utf-8")
+    with out_path.open("x", encoding="utf-8", newline="") as file:
+        file.write(front + content)
     return out_path
 
 
@@ -111,13 +98,11 @@ def _create_or_update_page(page_type: str, title: str, content: str, sources: li
     sources_rel = [str(p.relative_to(WIKI_PATH).as_posix()) for p in sources]
     if out_path.exists():
         existing = out_path.read_text(encoding="utf-8")
-        fm, body = _parse_frontmatter(existing)
+        fm, _ = parse_frontmatter(existing)
         if fm:
             created = fm.get("created", created)
             updated = datetime.date.today().isoformat()
-            existing_sources = fm.get("sources", "")
-            if isinstance(existing_sources, str):
-                existing_sources = [s.strip() for s in existing_sources.strip("[]").split(",") if s.strip()]
+            existing_sources = parse_sources(fm.get("sources", "[]"))
             sources_rel = sorted(set(existing_sources + sources_rel))
     frontmatter = (
         "---\n"
@@ -160,7 +145,7 @@ def _render_index():
             lines.append("")
             continue
         for f in files:
-            fm, body = _parse_frontmatter(f.read_text(encoding="utf-8"))
+            fm, body = parse_frontmatter(f.read_text(encoding="utf-8"))
             page_title = fm.get("title", f.stem) if fm else f.stem
             summary = "".join(body.strip().splitlines()[:2]).strip()
             if len(summary) > 140:
@@ -190,7 +175,10 @@ def main():
     parser.add_argument("--type", choices=["url", "file", "text"], required=True, help="Tipo de la fuente.")
     args = parser.parse_args()
 
-    if args.text:
+    if (args.text is not None) != (args.type == "text"):
+        parser.error("Usa --text con --type text y --source con --type file o url.")
+
+    if args.text is not None:
         raw_content = args.text
         identifier = "texto-pegado"
         source_type = "text"
@@ -208,7 +196,7 @@ def main():
                 sys.exit(1)
             source_type = "url"
             identifier = src
-        elif args.type == "file":
+        else:
             p = Path(src).expanduser()
             if not p.is_file():
                 print(f"Error: archivo no encontrado: {p}")
@@ -216,10 +204,9 @@ def main():
             raw_content = p.read_text(encoding="utf-8")
             source_type = "file"
             identifier = p.stem
-        else:
-            print("Error: --type debe ser url, file o text.")
-            sys.exit(1)
 
+    for folder in [*RAW_DIRS.values(), ENTITIES_DIR, CONCEPTS_DIR, COMPARISONS_DIR, QUERIES_DIR]:
+        folder.mkdir(parents=True, exist_ok=True)
     raw_path = _save_raw(source_type, identifier, raw_content)
     extracted = f"Resumen inicial de {raw_path.name}. Revisa y edita según el contenido real."
     created_page = _create_or_update_page(

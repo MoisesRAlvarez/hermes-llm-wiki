@@ -36,12 +36,12 @@ def main():
     )
     args = parser.parse_args()
 
-    files = _gather_files()
+    out = Path(args.output).expanduser()
+    files = [p for p in _gather_files() if p.resolve() != out.resolve()]
     if not files:
         print("No hay archivos markdown para exportar.")
         sys.exit(1)
 
-    out = Path(args.output).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
 
     if args.format == "markdown":
