@@ -122,3 +122,17 @@ def test_empty_wiki_and_invalid_inputs(run_cli, wiki, tmp_path):
     )
     run_cli("lint")
     assert "0 issues found" in (wiki / "log.md").read_text()
+
+
+def test_legacy_http_source_with_crlf(run_cli, wiki):
+    import hashlib
+
+    run_cli("ingest", "--type", "text", "--text", "Nota")
+    raw, = (wiki / "raw/articles").glob("*.md")
+    content = b"primera\r\nsegunda\r\n"
+    digest = hashlib.sha256(content).hexdigest()
+    header = f"---\nsource_type: url\nsha256: {digest}\n---\n\n"
+    raw.write_bytes(header.encode() + content)
+    assert "Deriva de fuente" not in run_cli("lint")
+    raw.write_bytes(header.encode() + content + b"cambio")
+    assert "sha256 no coincide" in run_cli("lint")

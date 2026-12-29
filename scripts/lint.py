@@ -75,7 +75,11 @@ def main():
             except (OSError, UnicodeError):
                 issues["source_drift"].append(f"{p.relative_to(WIKI_PATH)}: fuente {src} inaccesible")
                 continue
-            source_fields, content = parse_frontmatter(raw.replace("\r\n", "\n"))
+            # Solo deshacer la conversión de saltos del escritor de Windows.
+            # Una cabecera LF puede preceder a una respuesta HTTP con CRLF.
+            if raw.startswith("---\r\n"):
+                raw = raw.replace("\r\n", "\n")
+            source_fields, content = parse_frontmatter(raw)
             expected = (source_fields or {}).get("sha256")
             if expected and expected != hashlib.sha256(content.encode("utf-8")).hexdigest():
                 issues["source_drift"].append(f"{p.relative_to(WIKI_PATH)}: fuente {src} sha256 no coincide")
