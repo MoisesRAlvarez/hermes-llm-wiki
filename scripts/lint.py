@@ -12,28 +12,17 @@ import re
 import datetime
 from pathlib import Path
 
+if __package__:
+    from .wiki_metadata import parse_frontmatter, parse_sources
+else:
+    from wiki_metadata import parse_frontmatter, parse_sources
+
 WIKI_PATH = Path(os.getenv("WIKI_PATH", Path.home() / "wiki")).expanduser().resolve()
 LOG_FILE = WIKI_PATH / "log.md"
 
 
 def _collect_md_files() -> list[Path]:
     return [p for p in WIKI_PATH.rglob("*.md") if p.is_file()]
-
-
-def _parse_frontmatter(text: str):
-    if not text.startswith("---"):
-        return None, text
-    parts = text.split("---", 2)
-    if len(parts) < 3:
-        return None, text
-    fm_raw = parts[1]
-    body = parts[2]
-    fm = {}
-    for line in fm_raw.splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            fm[k.strip()] = v.strip()
-    return fm, body
 
 
 def main():
@@ -49,17 +38,20 @@ def main():
     }
 
     all_files = _collect_md_files()
+    index_file = WIKI_PATH / "index.md"
+    auxiliary = {index_file, LOG_FILE, WIKI_PATH / "SCHEMA.md"}
+    pages = [p for p in all_files if p not in auxiliary and WIKI_PATH / "raw" not in p.parents]
     existing_names = {p.stem for p in all_files}
     link_re = re.compile(r"\[\[([^\]]+)\]\]")
 
-    for p in all_files:
+    for p in pages:
         try:
             text = p.read_text(encoding="utf-8")
         except Exception as e:
             issues["frontmatter_errors"].append(f"{p.relative_to(WIKI_PATH)}: no se puede leer ({e})")
             continue
 
-        fm, body = _parse_frontmatter(text)
+        fm, body = parse_frontmatter(text)
         if fm is None:
             issues["frontmatter_errors"].append(f"{p.relative_to(WIKI_PATH)}: frontmatter ausente o malformado")
             continue
@@ -77,29 +69,16 @@ def main():
         if fm.get("confidence", "").lower() == "low":
             issues["confidence_low"].append(f"{p.relative_to(WIKI_PATH)}: confidence establecido en low")
 
-        sources = fm.get("sources", [])
-        if isinstance(sources, str):
-            sources = [s.strip() for s in sources.strip("[]").split(",") if s.strip()]
-        for src in sources:
-            src_path = WIKI_PATH / src
-            if src_path.is_file():
-                try:
-                    raw = src_path.read_text(encoding="utf-8")
-                    if raw.startswith("---"):
-                        parts = raw.split("---", 2)
-                        if len(parts) == 3:
-                            fm_raw = parts[1]
-                            for line in fm_raw.splitlines():
-                                if line.startswith("sha256:"):
-                                    expected = line.split(":", 1)[1].strip()
-                                    actual = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-                                    if expected != actual:
-                                        issues["source_drift"].append(
-                                            f"{p.relative_to(WIKI_PATH)}: fuente {src} sha256 no coincide"
-                                        )
-                                    break
-                except Exception:
-                    pass
+        for src in parse_sources(fm.get("sources", "[]")):
+            try:
+                raw = (WIKI_PATH / src).read_bytes().decode("utf-8")
+            except (OSError, UnicodeError):
+                issues["source_drift"].append(f"{p.relative_to(WIKI_PATH)}: fuente {src} inaccesible")
+                continue
+            source_fields, content = parse_frontmatter(raw.replace("\r\n", "\n"))
+            expected = (source_fields or {}).get("sha256")
+            if expected and expected != hashlib.sha256(content.encode("utf-8")).hexdigest():
+                issues["source_drift"].append(f"{p.relative_to(WIKI_PATH)}: fuente {src} sha256 no coincide")
 
         lines = body.splitlines()
         if len(lines) > 200:
@@ -110,8 +89,8 @@ def main():
             if target not in existing_names:
                 issues["broken_links"].append(f"{p.relative_to(WIKI_PATH)}: [[{target}]] no existe")
 
-    inbound_counts = {name: 0 for name in existing_names}
-    for p in all_files:
+    inbound_counts = {p.stem: 0 for p in pages}
+    for p in [*pages, index_file]:
         try:
             text = p.read_text(encoding="utf-8")
         except Exception:
@@ -124,11 +103,10 @@ def main():
         if cnt == 0:
             issues["orphan_pages"].append(f"{name}.md: sin enlaces entrantes")
 
-    index_file = WIKI_PATH / "index.md"
     if index_file.is_file():
         index_text = index_file.read_text(encoding="utf-8")
         index_links = set(re.findall(r"\[\[([^\]]+)\]\]", index_text))
-        for p in all_files:
+        for p in pages:
             if p.parent.name in ("entities", "concepts", "comparisons", "queries"):
                 if p.stem not in index_links:
                     issues["index_missing"].append(f"{p.relative_to(WIKI_PATH)}: falta en index.md")
@@ -151,6 +129,7 @@ def main():
     total = sum(len(v) for v in issues.values())
     timestamp = datetime.datetime.now().isoformat()
     entry = f"## [{timestamp}] lint | {total} issues found\n\n"
+    WIKI_PATH.mkdir(parents=True, exist_ok=True)
     with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(entry)
 
